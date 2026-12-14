@@ -19,8 +19,17 @@ Le détail de la reconnaissance technique est dans
 
 ## 1. Configurer votre fournisseur (clé, modèle, URL)
 
-Double-cliquez sur **`Configure AI Provider.bat`** (ou lancez
-`python injector/ct_launcher.py --configure`).
+Deux méthodes, au choix :
+
+- **Directement dans l'application** : après injection, un bouton **AI** apparaît
+  en bas à gauche de Comic Translate. Il ouvre un panneau où vous choisissez le
+  fournisseur, saisissez votre clé, le modèle et l'URL, puis **Test connection**
+  et **Save**.
+- **Depuis une fenêtre séparée** : double-cliquez sur
+  **`Configure AI Provider.bat`** (ou `python injector/ct_launcher.py --configure`).
+
+Dans les deux cas, la clé va dans le Credential Manager Windows et n'est jamais
+écrite en clair dans les fichiers du projet.
 
 La fenêtre permet de renseigner :
 
@@ -92,7 +101,12 @@ Options utiles :
 | `Comic Translate.exe` | **non** |
 | Modèles ONNX, OCR, inpainting | **non** |
 | `assets/*.js` (2 fichiers) | oui : l'URL de l'API pointe vers le relais |
+| `assets/ct-provider-panel.js` | ajouté : le panneau de configuration |
+| `index.html` | une balise `<script>` ajoutée pour charger le panneau |
 | Sauvegarde des originaux | oui, dans `resources/views/desktop/.ct-injector-backup` |
+
+`--restore` remet ces fichiers à l'identique (vérifié octet par octet) et supprime
+le panneau.
 
 ## Limites connues
 

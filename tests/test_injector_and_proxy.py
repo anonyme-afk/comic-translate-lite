@@ -44,17 +44,30 @@ def test_status_on_untouched_install(fake_install):
 
 
 def test_apply_then_restore_is_lossless(fake_install):
-    asset = fake_install / "resources" / "views" / "desktop" / "assets" / "main.js"
+    desktop = fake_install / "resources" / "views" / "desktop"
+    asset = desktop / "assets" / "main.js"
+    index = desktop / "index.html"
+    index.write_text("<html><body><div id=\"root\"></div></body></html>", encoding="utf-8")
     original = asset.read_bytes()
+    original_index = index.read_bytes()
 
     result = ct_injector.apply_patch(fake_install, 8765)
-    assert result.changed == [asset]
+    assert asset in result.changed
+    assert index in result.changed
     assert "http://127.0.0.1:8765" in asset.read_text(encoding="utf-8")
     assert "https://api.comic-translate.com" not in asset.read_text(encoding="utf-8")
     assert ct_injector.status(fake_install)["patched"] is True
 
+    # The panel is installed and linked from index.html.
+    panel = desktop / "assets" / ct_injector.PANEL_NAME
+    assert panel.is_file()
+    assert "http://127.0.0.1:8765" in panel.read_text(encoding="utf-8")
+    assert ct_injector.PANEL_NAME in index.read_text(encoding="utf-8")
+
     ct_injector.restore(fake_install)
     assert asset.read_bytes() == original
+    assert index.read_bytes() == original_index
+    assert not panel.exists()
     assert ct_injector.status(fake_install)["patched"] is False
 
 
@@ -65,7 +78,7 @@ def test_apply_is_idempotent_and_updates_port(fake_install):
     text = asset.read_text(encoding="utf-8")
     assert "http://127.0.0.1:8790" in text
     assert "8765" not in text
-    assert second.changed == [asset]
+    assert asset in second.changed
 
 
 def test_backup_keeps_the_original(fake_install):

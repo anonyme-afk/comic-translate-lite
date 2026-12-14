@@ -36,6 +36,11 @@ ORIGINAL_API_BASE = "https://api.comic-translate.com"
 LOCAL_BASE_RE = re.compile(r"http://127\.0\.0\.1:\d+")
 BACKUP_DIR_NAME = ".ct-injector-backup"
 MANIFEST_NAME = "manifest.json"
+PANEL_SOURCE = Path(__file__).resolve().parent / "provider_panel.js"
+PANEL_NAME = "ct-provider-panel.js"
+PANEL_PLACEHOLDER = "__CT_PROXY_BASE__"
+PANEL_TAG = '<script src="/desktop/assets/ct-provider-panel.js"></script>'
+PANEL_ANCHOR = "</body>"
 
 
 def default_install_dir() -> Path:
@@ -174,8 +179,55 @@ def apply_patch(install_dir: Path, port: int) -> PatchResult:
         _write(path, text.replace(ORIGINAL_API_BASE, target))
         result.changed.append(path)
 
+    _install_panel(install_dir, target, bdir, manifest, result)
     _save_manifest(bdir, manifest)
     return result
+
+
+def _install_panel(install_dir: Path, target: str, bdir: Path, manifest: dict, result: PatchResult) -> None:
+    """Copy the provider panel and reference it from index.html.
+
+    The panel is a separate script: the minified application bundles are
+    never edited for it, so a broken panel can be removed without touching
+    the rest of the UI.
+    """
+    if not PANEL_SOURCE.is_file():
+        result.skipped.append(f"Provider panel source missing: {PANEL_SOURCE}")
+        return
+
+    desktop = desktop_dir(install_dir)
+    assets = desktop / "assets"
+    panel_target = assets / PANEL_NAME
+    index = desktop / "index.html"
+
+    # index.html must be backed up before its first modification.
+    if index.is_file() and "index.html" not in manifest["files"]:
+        backup = bdir / "index.html"
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(index, backup)
+        manifest["files"]["index.html"] = {"kind": "panel-tag"}
+
+    content = PANEL_SOURCE.read_text(encoding="utf-8").replace(PANEL_PLACEHOLDER, target)
+    if not panel_target.is_file() or panel_target.read_text(encoding="utf-8", errors="surrogateescape") != content:
+        assets.mkdir(parents=True, exist_ok=True)
+        panel_target.write_text(content, encoding="utf-8")
+        result.changed.append(panel_target)
+    else:
+        result.already.append(panel_target)
+
+    if not index.is_file():
+        result.skipped.append("index.html not found; the AI panel is not linked.")
+        return
+
+    html = index.read_text(encoding="utf-8", errors="surrogateescape")
+    if PANEL_NAME in html:
+        return
+    if PANEL_ANCHOR not in html:
+        result.skipped.append("index.html has no </body>; the AI panel is not linked.")
+        return
+    index.write_text(html.replace(PANEL_ANCHOR, f"  {PANEL_TAG}\n  {PANEL_ANCHOR}", 1),
+                     encoding="utf-8", errors="surrogateescape")
+    result.changed.append(index)
 
 
 def restore(install_dir: Path) -> PatchResult:
@@ -194,6 +246,12 @@ def restore(install_dir: Path) -> PatchResult:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(backup_file, target)
         result.changed.append(target)
+
+    # The panel script is not part of the backup (it did not exist before).
+    panel = desktop_dir(install_dir) / "assets" / PANEL_NAME
+    if panel.is_file():
+        panel.unlink()
+        result.changed.append(panel)
 
     shutil.rmtree(bdir, ignore_errors=True)
     return result

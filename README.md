@@ -45,7 +45,8 @@ python -m pip install -r requirements.txt
 |---|---|---|
 | `ct_injector.py` | Fait pointer l'interface de l'app vers le relais local, avec sauvegarde et restauration | Non, automatique |
 | `translate_proxy.py` | Reçoit les demandes de traduction et les envoie à **votre** fournisseur | Non, il tourne en arrière-plan |
-| `provider_settings_ui.py` | Saisie de la clé, du modèle et de l'URL, avec test | **Oui**, une seule fois |
+| `provider_settings_ui.py` | Fenêtre de saisie de la clé, du modèle et de l'URL, avec test | **Oui**, une seule fois |
+| `provider_panel.js` | Panneau **AI** intégré à l'application (mêmes réglages) | **Oui**, une seule fois |
 | `ct_launcher.py` | Réapplique l'injection, démarre le relais, lance l'app, arrête le relais | Non, un double-clic |
 
 Le chemin d'une traduction :
@@ -78,7 +79,10 @@ serveur d'origine : l'app se comporte comme avant, sauf pour la traduction.
 
 1. Installer Python 3.10+ et les dépendances :
    `python -m pip install -r requirements.txt`
-2. Double-cliquer sur `injector\Configure AI Provider.bat`.
+2. Configurer votre fournisseur, au choix :
+   - **dans l'application** : un bouton **AI** en bas à gauche ouvre le panneau
+     (fournisseur, clé, modèle, URL) ;
+   - **dans une fenêtre séparée** : `injector\Configure AI Provider.bat`.
 3. Choisir votre fournisseur, coller votre **clé API**, saisir le
    **modèle** et l'**URL**.
 4. Cliquer sur **Test connection** : si c'est vert, tout est bon.

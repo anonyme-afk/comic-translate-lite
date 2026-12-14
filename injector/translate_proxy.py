@@ -46,6 +46,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 UPSTREAM_BASE = "https://api.comic-translate.com"
 TRANSLATE_PATH = "/api/v1/translate"
+CONFIG_PATH = "/ct-proxy/config"
+TEST_PATH = "/ct-proxy/test"
 HOP_BY_HOP = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
     "te", "trailers", "transfer-encoding", "upgrade", "content-length", "host",
@@ -182,15 +184,26 @@ class ProxyHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
-        if self.path.rstrip("/") in ("/health", "/ct-proxy/health"):
+        path = self.path.split("?")[0].rstrip("/")
+        if path in ("/health", "/ct-proxy/health"):
             self._send_json(200, {"status": "ok", "upstream": UPSTREAM_BASE})
+            return
+        if path == CONFIG_PATH:
+            self._send_json(200, read_config())
             return
         self._forward()
 
     def do_POST(self) -> None:  # noqa: N802
         body = self._read_body()
-        if self.path.split("?")[0].rstrip("/") == TRANSLATE_PATH:
+        path = self.path.split("?")[0].rstrip("/")
+        if path == TRANSLATE_PATH:
             self._handle_translate(body)
+            return
+        if path == CONFIG_PATH:
+            self._handle_config(body)
+            return
+        if path == TEST_PATH:
+            self._handle_test(body)
             return
         self._forward(body)
 
@@ -224,6 +237,39 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
         self._send_json(200, result)
 
+    def _handle_config(self, body: bytes) -> None:
+        """Read or update the provider configuration from the embedded panel."""
+        try:
+            payload = json.loads(body.decode("utf-8") or "{}")
+        except ValueError:
+            self._send_error_json(400, "Invalid JSON body.")
+            return
+        if not isinstance(payload, dict):
+            self._send_error_json(400, "Expected a JSON object.")
+            return
+        try:
+            saved = write_config(payload)
+        except Exception as exc:
+            logger.exception("Could not save the provider configuration")
+            self._send_error_json(500, "Could not save the configuration.", str(exc))
+            return
+        self._send_json(200, saved)
+
+    def _handle_test(self, body: bytes) -> None:
+        """Really test the given (or stored) configuration."""
+        try:
+            overrides = json.loads(body.decode("utf-8") or "{}") if body else {}
+        except ValueError:
+            self._send_error_json(400, "Invalid JSON body.")
+            return
+        try:
+            result = test_config(overrides if isinstance(overrides, dict) else {})
+        except Exception as exc:
+            logger.exception("Connection test failed unexpectedly")
+            self._send_error_json(500, "The connection test failed.", str(exc))
+            return
+        self._send_json(200, result)
+
     def _forward(self, body: bytes | None = None) -> None:
         """Relay the request to the real API, unchanged."""
         url = f"{UPSTREAM_BASE}{self.path}"
@@ -245,6 +291,103 @@ class ProxyHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             logger.exception("Relay failed")
             self._send_error_json(502, "Relay failed.", str(exc))
+
+
+def _store():
+    """Return the provider settings store (lazy import keeps startup fast)."""
+    from modules.translation.providers.settings import ProviderSettingsStore
+
+    return ProviderSettingsStore()
+
+
+CONFIGURABLE_FIELDS = ("model", "base_url", "allow_local", "max_blocks_per_request", "image_input")
+
+
+def read_config() -> dict:
+    """Return the current configuration, with the key masked."""
+    from modules.translation.providers import credentials, get_provider, list_providers
+
+    store = _store()
+    provider_id = store.get_active_provider_id()
+    cfg = store.load(provider_id)
+    spec = get_provider(provider_id)
+    key = cfg.get("api_key", "")
+    return {
+        "provider_id": provider_id,
+        "protocol": cfg.get("protocol", ""),
+        "model": cfg.get("model", ""),
+        "base_url": cfg.get("base_url", ""),
+        "allow_local": bool(cfg.get("allow_local", False)),
+        "max_blocks_per_request": int(cfg.get("max_blocks_per_request") or 30),
+        "image_input": bool(cfg.get("image_input", True)),
+        "has_key": bool(key),
+        "key_hint": credentials.mask_key(key),
+        "provider_label": spec.label if spec else provider_id,
+        "providers": [
+            {
+                "id": item.id,
+                "label": item.label,
+                "protocol": item.protocol,
+                "default_base_url": item.default_base_url,
+                "default_model": item.default_model,
+            }
+            for item in list_providers()
+        ],
+        "storage": credentials.storage_info().backend,
+    }
+
+
+def write_config(payload: dict) -> dict:
+    """Persist the submitted configuration and return the masked result.
+
+    The API key is optional: when omitted (or empty), the stored one is kept.
+    """
+    store = _store()
+    provider_id = str(payload.get("provider_id") or store.get_active_provider_id())
+    store.set_active_provider_id(provider_id)
+
+    cfg = store.load(provider_id)
+    for field in CONFIGURABLE_FIELDS:
+        if field in payload and payload[field] is not None:
+            cfg[field] = payload[field]
+    store.save(provider_id, cfg)
+
+    api_key = (payload.get("api_key") or "").strip()
+    if api_key:
+        store.set_key(provider_id, api_key)
+    elif payload.get("clear_key"):
+        store.delete_key(provider_id)
+
+    logger.info("Provider configuration updated (%s, model=%s)", provider_id, cfg.get("model", ""))
+    return read_config()
+
+
+def test_config(overrides: dict) -> dict:
+    """Run a real connection test for the stored configuration.
+
+    ``overrides`` may carry unsaved values from the panel (model, base URL,
+    protocol, allow_local, api_key); they are used for this test only.
+    """
+    from modules.translation.providers import ProviderClient
+
+    store = _store()
+    allowed = {k: v for k, v in overrides.items() if k in (
+        "model", "base_url", "protocol", "allow_local", "api_key", "provider_id",
+    )}
+    # An empty key means "use the stored one"; an unsaved key is used for this
+    # test only and is never written to disk here.
+    if not allowed.get("api_key"):
+        allowed.pop("api_key", None)
+
+    config = store.build_client_config(provider_id=overrides.get("provider_id") or None, **allowed)
+    result = ProviderClient(config).test_connection()
+    return {
+        "ok": result.ok,
+        "kind": result.kind.value if result.kind else None,
+        "message": result.message,
+        "details": result.details,
+        "model_available": result.model_available,
+    }
 
 
 def find_free_port(preferred: int = 8765) -> int:
