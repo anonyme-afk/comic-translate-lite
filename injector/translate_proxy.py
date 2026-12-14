@@ -379,7 +379,9 @@ def test_config(overrides: dict) -> dict:
     if not allowed.get("api_key"):
         allowed.pop("api_key", None)
 
-    config = store.build_client_config(provider_id=overrides.get("provider_id") or None, **allowed)
+    # provider_id is passed once, as the first argument of build_client_config.
+    provider_id = allowed.pop("provider_id", None)
+    config = store.build_client_config(provider_id, **allowed)
     result = ProviderClient(config).test_connection()
     return {
         "ok": result.ok,

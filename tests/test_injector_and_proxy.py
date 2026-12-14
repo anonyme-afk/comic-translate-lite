@@ -224,3 +224,27 @@ def test_invalid_json_is_rejected(live_server):
 def test_find_free_port_returns_a_usable_port():
     port = translate_proxy.find_free_port(8765)
     assert isinstance(port, int) and port > 0
+
+
+def test_test_config_accepts_provider_id_override(monkeypatch):
+    """Regression: provider_id was passed twice and raised a TypeError."""
+    captured = {}
+
+    class FakeProviderClient:
+        def __init__(self, config):
+            captured["config"] = config
+
+        def test_connection(self):
+            from modules.translation.providers.errors import ProviderTestResult
+
+            return ProviderTestResult(True, None, "Connection successful.")
+
+    monkeypatch.setattr(
+        "modules.translation.providers.ProviderClient", FakeProviderClient
+    )
+    result = translate_proxy.test_config(
+        {"provider_id": "openai_compatible", "model": "XR/gemini-3.8-flash"}
+    )
+    assert result["ok"] is True
+    assert captured["config"].model == "XR/gemini-3.8-flash"
+    assert captured["config"].provider_id == "openai_compatible"
