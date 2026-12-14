@@ -26,7 +26,7 @@ Deux méthodes, au choix :
   fournisseur, saisissez votre clé, le modèle et l'URL, puis **Test connection**
   et **Save**.
 - **Depuis une fenêtre séparée** : double-cliquez sur
-  **`Configure AI Provider.bat`** (ou `python injector/ct_launcher.py --configure`).
+  **`setup/2 - Configure AI Provider.bat`** (ou `python injector/ct_launcher.py --configure`).
 
 Dans les deux cas, la clé va dans le Credential Manager Windows et n'est jamais
 écrite en clair dans les fichiers du projet.
@@ -55,7 +55,7 @@ Cliquez sur **Save**. La clé peut être supprimée à tout moment avec
 
 ## 2. Lancer l'application
 
-Double-cliquez sur **`Launch Comic Translate (custom).bat`**.
+Double-cliquez sur **`setup/1 - Launch Comic Translate (custom).bat`**.
 
 Le lanceur, dans l'ordre :
 

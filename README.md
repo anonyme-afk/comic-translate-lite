@@ -83,7 +83,7 @@ Comic Translate affiche la traduction, comme d'habitude
 
 **À chaque utilisation :**
 
-- Double-cliquer sur `injector\Launch Comic Translate (custom).bat`
+- Double-cliquer sur **`setup/1 - Launch Comic Translate (custom).bat`**
   (au lieu de lancer Comic Translate directement). Ce lanceur injecte si
   nécessaire, démarre le relais, ouvre l'app, puis arrête le relais quand vous
   fermez l'application.
@@ -93,18 +93,57 @@ réapplique l'injection tout seul.
 
 ## Prérequis et installation
 
-- Windows
-- Comic Translate 3.0.5 installé
-  (par défaut `%LOCALAPPDATA%\com.comiclabs.comictranslate\stable\app`)
-- Python 3.10 ou plus récent
+### 1. Ce qu'il faut avoir
+
+| Élément | Obligatoire ? | Remarque |
+|---|---|---|
+| Windows | oui | Windows 10 ou 11 |
+| Comic Translate 3.0.5 installé | oui | par défaut `%LOCALAPPDATA%\com.comiclabs.comictranslate\stable\app` |
+| Python 3.10 ou plus récent | oui | pour faire tourner le relais et l'injecteur |
+| Connexion internet | oui | pour joindre votre fournisseur IA et le serveur Comic Translate |
+
+### 2. Installer Python (une seule fois)
+
+1. Téléchargez Python 3.10+ sur <https://www.python.org/downloads/>.
+2. Lancez l'installateur et **cochez « Add python.exe to PATH »** (indispensable,
+   sinon les `.bat` ne trouveront pas Python).
+3. Cliquez sur *Install Now*.
+
+Vérifiez ensuite dans une invite de commandes :
 
 ```bat
-rem depuis la racine du projet
+python --version
+```
+
+Vous devez voir `Python 3.10.x` (ou plus récent). Si vous obtenez
+« python n'est pas reconnu », Python n'est pas dans le PATH : réinstallez-le en
+cochant la case, ou ajoutez-le manuellement au PATH.
+
+### 3. Installer les dépendances du projet (une seule fois)
+
+Ouvrez une invite de commandes **dans le dossier du projet**, puis :
+
+```bat
 python -m pip install -r requirements.txt
 ```
 
-Dépendances : `keyring` (coffre de clés du système), `requests` (appels
-HTTP), `PySide6-Essentials` (fenêtre de configuration), `pytest` (tests).
+| Dépendance | À quoi elle sert | Sans elle ? |
+|---|---|---|
+| `keyring` | stocker les clés API dans le coffre du système (Credential Manager) | la clé serait gardée dans un fichier local moins sûr |
+| `requests` | appels HTTP vers votre fournisseur | rien ne fonctionne |
+| `PySide6-Essentials` | fenêtre de configuration `2 - Configure AI Provider.bat` | le panneau AI dans l'app reste utilisable |
+| `pytest` | lancer les tests | optionnel, utile seulement pour développer |
+
+Pour tout réinstaller proprement en cas de doute :
+
+```bat
+python -m pip install --upgrade -r requirements.txt
+```
+
+### 4. Aller plus loin
+
+Voir [Configuration du fournisseur](#configuration-du-fournisseur) puis
+[Ce que vous devez faire](#ce-que-vous-devez-faire).
 
 ## Configuration du fournisseur
 
@@ -114,7 +153,7 @@ Deux méthodes, au choix :
   gauche de Comic Translate. Il ouvre un panneau où vous choisissez le
   fournisseur, saisissez votre clé, le modèle et l'URL, puis **Test
   connection** et **Save**.
-- **Dans une fenêtre séparée** : `injector\Configure AI Provider.bat`
+- **Dans une fenêtre séparée** : **`setup/2 - Configure AI Provider.bat`**
   (ou `python injector\ct_launcher.py --configure`).
 
 | Champ | Exemple |
@@ -210,14 +249,15 @@ que rien n'a été trouvé et la reconnaissance sera à refaire.
 ```
 README.md                    ce document
 requirements.txt             dépendances de l'injecteur
+setup/
+  1 - Launch Comic Translate (custom).bat   a double-cliquer a chaque utilisation
+  2 - Configure AI Provider.bat            configuration du fournisseur (cle, modele, URL, test)
 injector/
   ct_injector.py             patch / restauration de l'interface 3.0.5
   translate_proxy.py         relais local de traduction + routes de configuration
   provider_panel.js          panneau AI intégré à l'application
   provider_settings_ui.py    fenêtre de configuration séparée
   ct_launcher.py             lance tout (injection, relais, app)
-  Launch Comic Translate (custom).bat
-  Configure AI Provider.bat
   README.md                  guide de l'injecteur
 modules/
   translation/providers/     couche fournisseurs (protocoles, client, clés)
@@ -231,7 +271,7 @@ docs/
 
 | Problème | Cause probable / solution |
 |---|---|
-| « Could not connect to the local relay » dans le panneau | l'application a été lancée sans le lanceur : fermez-la et passez par `Launch Comic Translate (custom).bat` |
+| « Could not connect to the local relay » dans le panneau | l'application a été lancée sans le lanceur : fermez-la et passez par `setup/1 - Launch Comic Translate (custom).bat` |
 | La traduction échoue avec une erreur de connexion | le relais n'écoute pas sur le port attendu : relancez le lanceur (il réinjecte le bon port) |
 | `✗ Invalid API key.` | clé incorrecte, expirée, ou non autorisée pour ce modèle |
 | `✗ Model not found` | l'identifiant du modèle ne correspond pas à ce que le fournisseur propose |
