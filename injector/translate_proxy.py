@@ -1,0 +1,294 @@
+"""Local proxy that answers Comic Translate translation calls with an AI provider.
+
+Comic Translate 3.0.5 sends its translation requests to
+``{apiBaseUrl}/api/v1/translate``. After ``ct_injector.py --apply``,
+``apiBaseUrl`` points at this proxy instead:
+
+* ``POST /api/v1/translate`` is answered locally by the configured provider
+  (OpenAI, Anthropic, or any compatible endpoint) through
+  :mod:`modules.translation.providers`;
+* every other request (login, OCR, catalog, ...) is forwarded unchanged to the
+  real ``https://api.comic-translate.com`` so the rest of the application keeps
+  behaving exactly as before.
+
+Request body handled by ``/api/v1/translate``::
+
+    {"translator": "...", "source_language": "...", "target_language": "...",
+     "texts": [{"id": 0, "text": "..."}], "extra_context": "...",
+     "image_base64": "..."}
+
+The answer mirrors the shape the real API returns (``translations`` /
+``translated_texts`` / ``texts`` are all accepted by the UI), so a provider
+change never breaks the client.
+
+Run it with ``python injector/translate_proxy.py --port 8765`` or through
+``injector/ct_launcher.py`` which starts the proxy and the application together.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import socket
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import Request, urlopen
+
+# Make ``modules`` importable when the proxy is started from the injector folder.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+UPSTREAM_BASE = "https://api.comic-translate.com"
+TRANSLATE_PATH = "/api/v1/translate"
+HOP_BY_HOP = {
+    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+    "te", "trailers", "transfer-encoding", "upgrade", "content-length", "host",
+}
+
+logger = logging.getLogger("ct_proxy")
+
+
+def _load_provider_config():
+    """Return a ready ProviderConfig from the saved settings."""
+    from modules.translation.providers import ProviderClient, ProviderConfig
+    from modules.translation.providers.settings import ProviderSettingsStore
+
+    store = ProviderSettingsStore()
+    config = store.build_client_config()
+    return config, ProviderClient
+
+
+SYSTEM_PROMPT = (
+    "You are an expert translator who translates {source} to {target}. Pay "
+    "attention to style, formality, idioms and slang, and convey them the way a "
+    "{target} reader would understand. The text comes from OCR on a comic, so it "
+    "may contain typos. Return ONLY a JSON object mapping each input id to its "
+    "translation, for example {{\"0\": \"...\", \"1\": \"...\"}}. Keep the ids "
+    "exactly as given, and output text already in {target} as it is."
+)
+
+
+def build_prompts(payload: dict) -> tuple[str, str]:
+    """Build the (system, user) prompts from a Comic Translate request."""
+    source = payload.get("source_language") or "the source language"
+    target = payload.get("target_language") or "the target language"
+    texts = payload.get("texts") or []
+    numbered = {str(item.get("id", i)): item.get("text", "") for i, item in enumerate(texts)}
+    extra = payload.get("extra_context") or ""
+
+    system = SYSTEM_PROMPT.format(source=source, target=target)
+    user = ""
+    if extra:
+        user += f"{extra}\n"
+    user += "Translate this JSON:\n" + json.dumps(numbered, ensure_ascii=False, indent=2)
+    return system, user
+
+
+def parse_answer(answer: str, payload: dict) -> dict[str, str]:
+    """Extract an id -> translation mapping from the model answer."""
+    texts = payload.get("texts") or []
+    try:
+        start = answer.index("{")
+        end = answer.rindex("}") + 1
+        data = json.loads(answer[start:end])
+        if isinstance(data, dict):
+            return {str(k): str(v) for k, v in data.items()}
+    except (ValueError, TypeError):
+        logger.warning("Could not parse the model answer as JSON; falling back to line order.")
+
+    # Fallback: split the answer into as many lines as there are blocks.
+    lines = [line.strip() for line in answer.splitlines() if line.strip()]
+    return {str(item.get("id", i)): lines[i] if i < len(lines) else item.get("text", "")
+            for i, item in enumerate(texts)}
+
+
+def translate_payload(payload: dict, client=None) -> dict:
+    """Translate a Comic Translate payload through the configured provider.
+
+    Args:
+        payload: The JSON body sent by the application.
+        client: Optional ready client (tests inject a fake one); when omitted,
+            the provider configured in the settings is used.
+    """
+    if client is None:
+        config, client_cls = _load_provider_config()
+        client = client_cls(config)
+
+    system, user = build_prompts(payload)
+    image = None
+    image_b64 = payload.get("image_base64")
+    if image_b64:
+        # The API field is a raw base64 string; assume JPEG, the common case.
+        image = (image_b64, "image/jpeg")
+
+    answer = client.complete(system, user, image=image, temperature=1.0, max_tokens=5000)
+    mapping = parse_answer(answer, payload)
+
+    texts = payload.get("texts") or []
+    translations = []
+    for i, item in enumerate(texts):
+        key = str(item.get("id", i))
+        translations.append({"id": item.get("id", i), "text": mapping.get(key, "")})
+
+    # Mirror several key names so any UI version finds its data.
+    return {
+        "translations": translations,
+        "translated_texts": [t["text"] for t in translations],
+        "texts": translations,
+        "ocr_results": translations,
+        "translator": payload.get("translator", ""),
+        "source_language": payload.get("source_language", ""),
+        "target_language": payload.get("target_language", ""),
+    }
+
+
+class ProxyHandler(BaseHTTPRequestHandler):
+    """Serve /api/v1/translate locally and forward everything else."""
+
+    server_version = "CTProxy/1.0"
+
+    def log_message(self, fmt, *args):  # keep the console quiet but useful
+        logger.debug("%s - %s", self.address_string(), fmt % args)
+
+    # -- helpers -----------------------------------------------------------
+    def _read_body(self) -> bytes:
+        length = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(length) if length else b""
+
+    def _send_json(self, status: int, data: dict) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_error_json(self, status: int, message: str, detail: str = "") -> None:
+        self._send_json(status, {"error": {"message": message, "detail": detail}})
+
+    # -- request handling --------------------------------------------------
+    def do_OPTIONS(self) -> None:  # noqa: N802 - http.server API
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        self.end_headers()
+
+    def do_GET(self) -> None:  # noqa: N802
+        if self.path.rstrip("/") in ("/health", "/ct-proxy/health"):
+            self._send_json(200, {"status": "ok", "upstream": UPSTREAM_BASE})
+            return
+        self._forward()
+
+    def do_POST(self) -> None:  # noqa: N802
+        body = self._read_body()
+        if self.path.split("?")[0].rstrip("/") == TRANSLATE_PATH:
+            self._handle_translate(body)
+            return
+        self._forward(body)
+
+    def do_PUT(self) -> None:  # noqa: N802
+        self._forward(self._read_body())
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        self._forward()
+
+    def do_PATCH(self) -> None:  # noqa: N802
+        self._forward(self._read_body())
+
+    def _handle_translate(self, body: bytes) -> None:
+        try:
+            payload = json.loads(body.decode("utf-8") or "{}")
+        except ValueError:
+            self._send_error_json(400, "Invalid JSON body.")
+            return
+
+        try:
+            result = translate_payload(payload)
+        except Exception as exc:  # report a readable provider error
+            from modules.translation.providers import ProviderError
+
+            logger.exception("Translation failed")
+            if isinstance(exc, ProviderError):
+                self._send_error_json(502, exc.message, str(exc.details or ""))
+            else:
+                self._send_error_json(500, "Translation failed.", str(exc))
+            return
+
+        self._send_json(200, result)
+
+    def _forward(self, body: bytes | None = None) -> None:
+        """Relay the request to the real API, unchanged."""
+        url = f"{UPSTREAM_BASE}{self.path}"
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_BY_HOP}
+        request = Request(url, data=body, headers=headers, method=self.command)
+        try:
+            with urlopen(request, timeout=120) as response:
+                data = response.read()
+                self.send_response(response.status)
+                for key, value in response.headers.items():
+                    if key.lower() not in HOP_BY_HOP:
+                        self.send_header(key, value)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+        except URLError as exc:
+            self._send_error_json(502, "Cannot reach the Comic Translate server.", str(exc))
+        except Exception as exc:
+            logger.exception("Relay failed")
+            self._send_error_json(502, "Relay failed.", str(exc))
+
+
+def find_free_port(preferred: int = 8765) -> int:
+    """Return ``preferred`` when free, otherwise an arbitrary free port."""
+    for candidate in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind(("127.0.0.1", candidate))
+            except OSError:
+                continue
+            return sock.getsockname()[1]
+    return preferred
+
+
+def create_server(port: int = 8765) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer(("127.0.0.1", port), ProxyHandler)
+
+
+def serve(port: int = 8765) -> None:
+    server = create_server(port)
+    logger.info("Translation proxy listening on http://127.0.0.1:%d", server.server_address[1])
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Local translation proxy for Comic Translate.")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--verbose", action="store_true")
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    port = find_free_port(args.port)
+    if port != args.port:
+        logger.warning("Port %d is busy, using %d instead (re-run the injector with --port %d).",
+                       args.port, port, port)
+    serve(port)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
