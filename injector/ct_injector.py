@@ -67,7 +67,12 @@ def _js_files(install_dir: Path) -> list[Path]:
     assets = desktop_dir(install_dir) / "assets"
     if not assets.is_dir():
         return []
-    return sorted(p for p in assets.glob("*.js") if p.is_file())
+    # The panel itself lives in assets/ once installed; it is not an app
+    # bundle and must never be backed up or port-rewritten as one.
+    return sorted(
+        p for p in assets.glob("*.js")
+        if p.is_file() and p.name != PANEL_NAME
+    )
 
 
 def _read(path: Path) -> str:

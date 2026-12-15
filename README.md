@@ -71,7 +71,7 @@ Comic Translate affiche la traduction, comme d'habitude
 |---|---|---|
 | `ct_injector.py` | Fait pointer l'interface vers le relais, installe le panneau, sauvegarde et restaure | Non, automatique |
 | `translate_proxy.py` | Reçoit les demandes de traduction et les envoie à **votre** fournisseur | Non, il tourne en arrière-plan |
-| `provider_panel.js` | Panneau **AI** intégré à l'application (clé, modèle, URL, test) | **Oui**, une seule fois |
+| `provider_panel.js` | Panneau **AI** intégré à l'application (bouton en bas à gauche : clé, modèle, URL, test) | **Oui**, une seule fois |
 | `provider_settings_ui.py` | Même configuration dans une fenêtre séparée | **Oui**, une seule fois (optionnel) |
 | `ct_launcher.py` | Réapplique l'injection, démarre le relais, lance l'app, arrête le relais | Non, un double-clic |
 
@@ -299,8 +299,18 @@ parfaitement installée et fonctionnelle.
 ## Tests et développement
 
 ```bat
+rem tests du relais, de l'injecteur et de la couche fournisseurs
 .venv\Scripts\python -m pytest tests -q
+
+rem tests du panneau AI dans un vrai navigateur (Chrome requis)
+python tests\test_panel_browser.py
 ```
+
+Le panneau AI est testé de bout en bout dans un vrai navigateur : ouverture,
+saisie, protection contre la fermeture accidentelle (Échap, clic à côté),
+absence de fuite d'écouteurs, test de connexion sans sauvegarde, sauvegarde par
+bouton et par Ctrl+Entrée, et préremplissage de l'URL au changement de
+fournisseur.
 
 Aucun test n'utilise de vraie clé API : les appels fournisseurs sont simulés
 (`tests/conftest.py`), et les tests du relais démarrent un serveur HTTP local.

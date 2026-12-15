@@ -10,12 +10,18 @@
  * Plain ES5-compatible JavaScript, no dependencies, dark theme matching the
  * host application. __CT_PROXY_BASE__ is replaced with the real relay URL
  * when the file is installed.
+ *
+ * Closing behaviour (deliberate):
+ * - Escape and clicks outside only close when nothing was typed; otherwise
+ *   a confirmation is shown, so a stray key press never loses the input.
+ * - Ctrl+Enter saves, even from a text field.
  */
 (function () {
   "use strict";
 
   var BASE = "__CT_PROXY_BASE__";
-  var state = { config: null, providers: [] };
+  var state = { config: null, providers: [], dirty: false };
+  var escapeHandler = null;
 
   function el(tag, attrs, children) {
     var node = document.createElement(tag);
@@ -54,6 +60,10 @@
     node.style.color = tone === "ok" ? "#4caf50" : tone === "err" ? "#e05a5a" : "#9a9a9a";
   }
 
+  function markDirty() {
+    state.dirty = true;
+  }
+
   function fillProviders() {
     var select = document.getElementById("ctp-provider");
     if (!select) return;
@@ -76,9 +86,12 @@
     document.getElementById("ctp-url").placeholder = defaultUrl(cfg.provider_id) || "https://api.example.com/v1";
     var key = document.getElementById("ctp-key");
     key.value = "";
-    key.placeholder = cfg.has_key ? "Stored key: " + cfg.key_hint : "Paste your API key";
+    key.placeholder = cfg.has_key
+      ? "Stored key: " + cfg.key_hint + " (leave empty to keep it)"
+      : "Paste your API key";
     document.getElementById("ctp-local").checked = !!cfg.allow_local;
     document.getElementById("ctp-storage").textContent = "Key storage: " + cfg.storage;
+    state.dirty = false;
   }
 
   function findProvider(id) {
@@ -98,15 +111,15 @@
     var urlInput = document.getElementById("ctp-url");
     var modelInput = document.getElementById("ctp-model");
     var previous = state.config ? state.config.provider_id : "";
-    var previousDefault = defaultUrl(previous);
     var item = findProvider(id);
-    if (item && (!urlInput.value || urlInput.value === previousDefault)) {
-      urlInput.value = item.default_base_url;
+    if (item) {
+      // Picking another provider is explicit: show its default URL right
+      // away instead of keeping a URL typed for the previous one.
+      urlInput.value = item.default_base_url || "";
+      urlInput.placeholder = item.default_base_url || "https://api.example.com/v1";
+      if (item.default_model) modelInput.value = item.default_model;
     }
-    if (item && item.default_model && (!modelInput.value || modelInput.value === (findProvider(previous) || {}).default_model)) {
-      modelInput.value = item.default_model;
-    }
-    urlInput.placeholder = (item && item.default_base_url) || "https://api.example.com/v1";
+    markDirty();
   }
 
   function formPayload(includeKey) {
@@ -125,7 +138,10 @@
 
   function testConnection() {
     setStatus("Testing…", "info");
-    document.getElementById("ctp-test").disabled = true;
+    var button = document.getElementById("ctp-test");
+    if (button) button.disabled = true;
+    // The test uses what is on screen but does not save it: a test must never
+    // overwrite the stored configuration behind the user's back.
     api("/ct-proxy/test", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -151,7 +167,7 @@
     }).catch(function (error) {
       setStatus("✗ " + error.message, "err");
     }).then(function () {
-      document.getElementById("ctp-test").disabled = false;
+      if (button) button.disabled = false;
     });
   }
 
@@ -170,9 +186,18 @@
     });
   }
 
-  function closePanel() {
+  function closePanel(force) {
+    if (!force && state.dirty) {
+      var ok = window.confirm("Discard the changes you typed?");
+      if (!ok) return;
+    }
     var overlay = document.getElementById("ctp-overlay");
     if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    if (escapeHandler) {
+      document.removeEventListener("keydown", escapeHandler);
+      escapeHandler = null;
+    }
+    state.dirty = false;
   }
 
   function openPanel() {
@@ -186,51 +211,82 @@
       style: "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:2147483000;display:flex;align-items:center;justify-content:center;"
     }, [
       el("div", {
+        id: "ctp-dialog",
         style: "width:520px;max-width:92vw;max-height:86vh;overflow:auto;background:#1d1d1d;border:1px solid #3a3a3a;border-radius:10px;padding:18px 20px;box-shadow:0 12px 40px rgba(0,0,0,.5);"
       }, [
         el("div", { style: "display:flex;justify-content:space-between;align-items:center;" }, [
           el("div", { text: "AI Provider", style: "font-size:16px;font-weight:600;" }),
-          el("button", { text: "✕", style: style + "cursor:pointer;", onclick: closePanel })
+          el("button", {
+            text: "✕",
+            title: "Close (Escape)",
+            style: style + "cursor:pointer;",
+            onclick: function () { closePanel(false); }
+          })
         ]),
-        el("div", { text: "Choose the provider used for translation, then your key, model and API URL.", style: "margin-top:6px;font-size:12px;color:#9a9a9a;" }),
+        el("div", {
+          text: "Choose the provider used for translation, then your key, model and API URL.",
+          style: "margin-top:6px;font-size:12px;color:#9a9a9a;"
+        }),
 
         el("label", { text: "AI Provider", style: label }),
         el("select", { id: "ctp-provider", style: input, onchange: onProviderChange }),
 
         el("label", { text: "Model identifier", style: label }),
-        el("input", { id: "ctp-model", style: input, placeholder: "e.g. gpt-4.1-mini or claude-sonnet-4-6" }),
+        el("input", {
+          id: "ctp-model", style: input,
+          placeholder: "e.g. gpt-4.1-mini or claude-sonnet-4-6",
+          oninput: markDirty
+        }),
 
         el("label", { text: "API base URL", style: label }),
-        el("input", { id: "ctp-url", style: input, placeholder: "https://api.openai.com/v1" }),
+        el("input", {
+          id: "ctp-url", style: input,
+          placeholder: "https://api.openai.com/v1",
+          oninput: markDirty
+        }),
 
         el("label", { text: "API key", style: label }),
-        el("input", { id: "ctp-key", type: "password", style: input, placeholder: "Paste your API key" }),
+        el("input", {
+          id: "ctp-key", type: "password", style: input,
+          placeholder: "Paste your API key",
+          oninput: markDirty
+        }),
 
         el("label", { style: "display:flex;align-items:center;gap:6px;margin-top:10px;font-size:12px;color:#b0b0b0;" }, [
-          el("input", { id: "ctp-local", type: "checkbox" }),
+          el("input", { id: "ctp-local", type: "checkbox", onchange: markDirty }),
           el("span", { text: "Allow local endpoints (localhost / private network)" })
         ]),
 
         el("div", { id: "ctp-storage", style: "margin-top:8px;font-size:11px;color:#777;" }),
         el("div", { id: "ctp-status", style: "margin-top:10px;min-height:18px;font-size:12px;" }),
 
-        el("div", { style: "display:flex;gap:8px;margin-top:14px;" }, [
+        el("div", { style: "display:flex;gap:8px;margin-top:14px;align-items:center;" }, [
           el("button", { id: "ctp-test", text: "Test connection", style: style + "cursor:pointer;", onclick: testConnection }),
-          el("button", { text: "Save", style: style + "cursor:pointer;border-color:#3d6b47;", onclick: save })
+          el("button", { text: "Save", style: style + "cursor:pointer;border-color:#3d6b47;", onclick: save }),
+          el("span", { text: "Ctrl+Enter to save · Esc to close", style: "margin-left:auto;font-size:11px;color:#777;" })
         ])
       ])
     ]);
 
     document.body.appendChild(overlay);
+
+    // A click on the dark backdrop closes only when nothing was typed.
     overlay.addEventListener("click", function (event) {
-      if (event.target === overlay) closePanel();
+      if (event.target === overlay) closePanel(false);
     });
-    document.addEventListener("keydown", function escapeHandler(event) {
+
+    // Escape no longer discards typed text, and the listener is removed on
+    // close so it never piles up across openings.
+    escapeHandler = function (event) {
       if (event.key === "Escape") {
-        closePanel();
-        document.removeEventListener("keydown", escapeHandler);
+        event.stopPropagation();
+        closePanel(false);
+      } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        save();
       }
-    });
+    };
+    document.addEventListener("keydown", escapeHandler);
 
     if (state.config) applyConfigToForm();
     else setStatus("Loading…", "info");

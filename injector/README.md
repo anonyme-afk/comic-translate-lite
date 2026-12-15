@@ -25,6 +25,10 @@ Deux méthodes, au choix :
   en bas à gauche de Comic Translate. Il ouvre un panneau où vous choisissez le
   fournisseur, saisissez votre clé, le modèle et l'URL, puis **Test connection**
   et **Save**.
+  - `Ctrl+Entrée` sauvegarde, `Échap` ferme.
+  - Si vous avez tapé quelque chose, `Échap` ou un clic à côté demandent
+    confirmation avant de fermer : une frappe accidentelle ne perd pas votre saisie.
+  - **Test connection** n'enregistre rien : il teste seulement ce qui est affiché.
 - **Depuis une fenêtre séparée** : double-cliquez sur
   **`setup/2 - Configure AI Provider.bat`** (ou `python injector/ct_launcher.py --configure`).
 
