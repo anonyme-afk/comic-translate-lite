@@ -297,6 +297,8 @@ def test_client_catalog_is_served_locally(live_server, monkeypatch):
     assert catalog["default_translator"] == translators[0]["id"]
     assert all(isinstance(t["credits"], int) for t in translators)
     assert catalog["ocr_models"] == [{"id": "Default", "label": "Default", "credits": 0}]
+    # A past expiry forces the app to refresh instead of reusing its cache.
+    assert catalog["expires_at"] < "2001-01-01"
     assert all({"value", "label", "code"} <= set(l) for l in catalog["target_languages"])
 
 

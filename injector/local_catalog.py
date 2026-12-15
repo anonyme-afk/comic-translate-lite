@@ -66,12 +66,18 @@ def _model_label(model: str) -> str:
 
 
 def build_catalog(model: str = "", credits: int = 0) -> dict:
-    """Return a catalog listing the user's model as the only translator."""
+    """Return a catalog listing the user's model as the only translator.
+
+    ``expires_at`` is deliberately in the past: the application caches the
+    catalog until that date, and a long-lived cache would keep the original
+    model list on screen after the relay was installed.
+    """
     label = _model_label(model)
     return {
         "schema_version": 1,
         "limits": {"extra_context_chars": 1000},
         "default_translator": CUSTOM_TRANSLATOR_ID,
+        "expires_at": "2000-01-01T00:00:00+00:00",
         "translator_aliases": {},
         "ocr_aliases": {},
         "translators": [
