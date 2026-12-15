@@ -94,6 +94,26 @@ Options utiles :
 - `--restore` : remet l'interface d'origine (après une mise à jour maladroite) ;
 - `--port` : port du relais (8765 par défaut).
 
+## Ce que remplace le relais
+
+| Fonction | Traitée par |
+|---|---|
+| Traduction (`/api/v1/translate`) | **votre fournisseur** via le relais |
+| Liste des modèles (client-catalog) | le relais : votre modèle apparaît comme unique choix, libellé « (local) » |
+| Connexion au compte, OCR, inpainting, rendu | le service d'origine, relayés sans modification |
+
+Points importants :
+
+- Le menu déroulant « Translator » de l'application n'affiche que les entrées
+  du catalogue : avec le relais actif, vous y verrez **votre modèle (local)**.
+  C'est normal et voulu : l'application valide chaque choix contre ce catalogue.
+- Gardez **« Default »** comme moteur de reconnaissance de texte (OCR) dans les
+  réglages de l'application. Le relais ne fait pas d'OCR : choisir un moteur
+  distant (Gemini-2.5-Flash-Lite, Microsoft OCR) renvoie une erreur explicite.
+- Les erreurs temporaires de l'agrégateur (502/503) sont retentées
+  automatiquement ; si le problème persiste, l'application affiche un message
+  du type « The AI provider had a temporary problem. Try again… ».
+
 ## Ce qui est modifié
 
 | Élément | Modifié ? |

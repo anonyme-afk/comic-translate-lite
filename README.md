@@ -40,8 +40,9 @@ Comic Translate 3.0.5  ──►  relais local (127.0.0.1)  ──►  votre fou
    de configuration dans l'interface.
 2. **`translate_proxy.py`** reçoit les demandes de traduction et les envoie à
    **votre** fournisseur, avec **votre** clé, **votre** modèle et **votre** URL.
-   Tout le reste (connexion, OCR, catalogue) est relayé tel quel vers le
-   service d'origine, sans modification.
+   Il sert aussi le catalogue de modèles : votre modèle apparaît dans le menu
+   « Translator » de l'application. Le reste (connexion au compte, OCR,
+   inpainting) est relayé tel quel vers le service d'origine.
 3. L'OCR, la détection des bulles, l'inpainting et le rendu continuent
    d'utiliser le moteur embarqué de l'application : seule la traduction change.
 
@@ -254,7 +255,8 @@ setup/
   2 - Configure AI Provider.bat            configuration du fournisseur (cle, modele, URL, test)
 injector/
   ct_injector.py             patch / restauration de l'interface 3.0.5
-  translate_proxy.py         relais local de traduction + routes de configuration
+  translate_proxy.py         relais local (traduction, catalogue, configuration)
+  local_catalog.py           catalogue local : votre modèle apparaît dans l'app
   provider_panel.js          panneau AI intégré à l'application
   provider_settings_ui.py    fenêtre de configuration séparée
   ct_launcher.py             lance tout (injection, relais, app)
