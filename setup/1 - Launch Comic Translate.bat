@@ -1,14 +1,17 @@
 @echo off
 rem ============================================================
-rem  Comic Translate (custom) - START
-rem  Double-click this file every time you want to use the app.
-rem  It injects the changes if needed, starts the local relay,
-rem  opens Comic Translate, then stops the relay on exit.
+rem  Comic Translate - START
+rem  Double-click this single file to use the app.
+rem  It opens Comic Translate (built from the source in this
+rem  folder). Configure your AI provider inside the app:
+rem  Settings > AI Providers (key, model, API URL, test).
 rem ============================================================
 setlocal
-set "PYTHON=python"
 set "HERE=%~dp0"
-set "INJECTOR=%HERE%..\injector"
+set "PROJECT=%HERE%.."
+
+set "PYTHON=%PROJECT%\.venv\Scripts\python.exe"
+if not exist "%PYTHON%" set "PYTHON=python"
 
 "%PYTHON%" --version >nul 2>&1
 if errorlevel 1 (
@@ -21,6 +24,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-"%PYTHON%" "%INJECTOR%\ct_launcher.py" %*
+cd /d "%PROJECT%"
+"%PYTHON%" comic.py %*
 if errorlevel 1 pause
 endlocal

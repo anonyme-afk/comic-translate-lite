@@ -1,186 +1,156 @@
-# Comic Translate
-English | [한국어](docs/README_ko.md) | [Français](docs/README_fr.md) | [简体中文](docs/README_zh-CN.md)
+# Comic Translate : votre fournisseur IA personnel
 
-<img src="https://i.imgur.com/QUVK6mK.png">
+Utilisez **votre propre fournisseur IA** (OpenAI, Anthropic, ou tout service
+compatible) avec **votre clé API**, **votre identifiant de modèle** et **votre
+URL de base**, sans compte Comic Translate ni crédits.
 
-## Intro
-Many Automatic Manga Translators exist. Very few properly support comics of other kinds in other languages. 
-This project was created to utilize the ability of State of the Art (SOTA) Large Language Models (LLMs) like GPT and translate comics from all over the world. 
+Ce dépôt contient deux choses :
 
-Currently, it supports translating comics from the following languages: English, Korean, Japanese, French, Simplified Chinese, Traditional Chinese, Russian, German, Dutch, Spanish and Italian. It can translate to the above mentioned and more. 
+| Élément | Rôle |
+|---|---|
+| **La version source personnalisée** | l'application complète, avec une page de configuration des fournisseurs IA dans les réglages |
+| **L'injecteur** (`injector/`) | adapte l'application officielle 3.0.5 déjà installée, sans modifier son exécutable |
 
-- [The State of Machine Translation](#the-state-of-machine-translation)
-- [Preview](#comic-samples)
-- [Getting Started](#installation)
-    - [Installation](#installation)
-        - [Download](#download)
-        - [From Source](#from-source)
-    - [Usage](#usage)
-        - [Tips](#tips)
+## Ce qu'il faut faire (résumé)
 
-- [How it works](#how-it-works)
-    - [Text Detection](#text-detection)
-    - [OCR](#OCR)
-    - [Inpainting](#inpainting)
-    - [Translation](#translation)
-    - [Text Rendering](#text-rendering)
+1. Installer Python 3.10+ et les dépendances.
+2. Configurer votre fournisseur (clé, modèle, URL) **dans l'application**.
+3. Choisir **AI Provider** comme traducteur.
+4. Lancer la traduction.
 
-- [Acknowledgements](#acknowledgements)
+## Prérequis et installation
 
-## The State of Machine Translation
-For a couple dozen languages, the best Machine Translator is not Google Translate, Papago or even DeepL, but a SOTA LLM like GPT-4, and by far. 
-This is very apparent for distant language pairs (Korean<->English, Japanese<->English etc) where other translators still often devolve into gibberish.
-Excerpt from "The Walking Practice"(보행 연습) by Dolki Min(돌기민)
-![Model](https://i.imgur.com/72jvLBa.png)
+| Élément | Obligatoire ? | Remarque |
+|---|---|---|
+| Windows | oui | Windows 10 ou 11 |
+| Python 3.10 ou plus récent | oui | pour lancer la version source |
+| Connexion internet | oui | pour joindre votre fournisseur IA |
 
-## Comic Samples
-GPT-4 as Translator.
-Note: Some of these also have Official English Translations
+### 1. Installer Python (une seule fois)
 
-[The Wretched of the High Seas](https://www.drakoo.fr/bd/drakoo/les_damnes_du_grand_large/les_damnes_du_grand_large_-_histoire_complete/9782382330128)
+1. Téléchargez Python 3.10+ sur <https://www.python.org/downloads/>.
+2. **Cochez « Add python.exe to PATH »** pendant l'installation.
+3. Vérifiez dans une invite de commandes : `python --version`.
 
-<img src="https://i.imgur.com/75HwK4r.jpg" width="49%"> <img src="https://i.imgur.com/3oRt5fX.jpg" width="49%">
+### 2. Installer les dépendances du projet (une seule fois)
 
-[Journey to the West](https://ac.qq.com/Comic/comicInfo/id/541812)
+Dans le dossier du projet :
 
-<img src="https://i.imgur.com/zk7yiKe.jpg" width="49%"> <img src="https://i.imgur.com/4ycSi8j.jpg" width="49%">
-
-[The Wormworld Saga](https://wormworldsaga.com/index.php)
-
-<img src="https://i.imgur.com/cVVGVXp.jpg" width="49%"> <img src="https://i.imgur.com/SSl81sb.jpg" width="49%">
-
-[Frieren: Beyond Journey's End](https://renta.papy.co.jp/renta/sc/frm/item/220775/title/742932/)
-
-<img src="https://i.imgur.com/ANGHVhG.png" width="49%"> <img src="https://i.imgur.com/9zSh1DW.png" width="49%">
-
-[Days of Sand](https://9ekunst.nl/2021/05/20/nieuw-album-van-aimee-de-jongh-is-benauwend-als-een-zandstorm/)
-
-<img src="https://i.imgur.com/m7PDiXN.jpg" width="49%"> <img src="https://i.imgur.com/eUwTGnn.jpg" width="49%">
-
-[Player (OH Hyeon-Jun)](https://comic.naver.com/webtoon/list?titleId=745876&page=1&sort=ASC&tab=fri)
-
-<img src="https://i.imgur.com/KGwiHJh.jpg" width="49%"> <img src="https://i.imgur.com/B8RMbRQ.jpg" width="49%">
-
-[Carbon & Silicon](https://www.amazon.com/Carbone-Silicium-French-Mathieu-Bablet-ebook/dp/B0C1LTGZ85/)
-
-<img src="https://i.imgur.com/h51XJx4.jpg" width="49%"> <img src="https://i.imgur.com/sLitjUY.jpg" width="49%">
-
-## Installation
-### Download
-* **Desktop App**: Download and install Comic Translate for Windows and macOS from [here](https://www.comic-translate.com). 
-
-  >Ignore Smart Screen for Windows (Click More info > Run anyway). 
-
-  >For macOS, after trying to open, go to Settings > Privacy and Security > Scroll down and click Open Anyway. 
-
-  >Note: GPU acceleration is currently only available when running from source.
-
-* **Browser Extension**: Install the Comic Translate extension for Chromium-based browsers (Chrome, Edge, Brave, etc.) [here](https://www.comic-translate.com/download) to read directly on websites.
-
-### From Source
-Alternatively, if you'd like to run the source code directly.
-
-Install Python 3.12. Tick "Add python.exe to PATH" during the setup.
-```bash
-https://www.python.org/downloads/
-```
-Install git
-```bash
-https://git-scm.com/
-```
-Install uv
-```
-https://docs.astral.sh/uv/getting-started/installation/
+```bat
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Then, in the command line
-```bash
-git clone https://github.com/ogkalu2/comic-translate
-cd comic-translate
-uv init --python 3.12
+## Configuration de votre fournisseur IA
+
+### Dans l'application
+
+1. Lancez l'application (voir ci-dessous).
+2. Ouvrez **Réglages → AI Providers**.
+3. Renseignez :
+
+| Champ | Exemple | Rôle |
+|---|---|---|
+| **AI Provider** | `OpenAI-compatible` | le type de service (détermine le protocole) |
+| **API Key** | votre clé | stockée dans le Credential Manager Windows, jamais en clair |
+| **Model** | `XR/gemini-3.8-flash` | libre, sans liste figée |
+| **API URL** | `https://ai.xrouters.xyz/v1` | obligatoire et modifiable |
+
+4. Cliquez sur **Test connection** : une vraie requête vérifie la clé, l'URL,
+   le modèle et le protocole.
+5. Cliquez sur **Save**.
+
+### Puis dans les outils
+
+Ouvrez **Réglages → Tools** et choisissez **AI Provider** dans la liste
+« Translator ».
+
+C'est le seul mode qui ne demande ni connexion ni crédits : les autres modèles
+du menu restent ceux du compte Comic Translate, et exigent une connexion.
+
+## Lancer l'application
+
+Double-cliquez sur **`setup\1 - Launch Comic Translate.bat`**
+(ou `python comic.py` depuis le dossier du projet).
+
+## Protocoles pris en charge
+
+| Fournisseur | Protocole | Authentification |
+|---|---|---|
+| OpenAI | OpenAI | `Authorization: Bearer` |
+| Anthropic | Anthropic | `x-api-key` + `anthropic-version` |
+| Compatible OpenAI | OpenAI | `Authorization: Bearer` |
+| Compatible Anthropic | Anthropic | `x-api-key` |
+
+Les deux protocoles ne sont pas interchangeables : choisissez celui qui
+correspond à votre service.
+
+## URL personnalisées et sécurité
+
+- L'URL est toujours modifiable : mettez l'adresse de base, **sans** la route
+  finale (`/chat/completions` pour OpenAI, `/v1/messages` pour Anthropic).
+- Les URL pointant vers `localhost` ou un réseau privé sont refusées par
+  défaut : cochez **Allow local endpoints** si c'est voulu.
+- Les clés ne sont jamais écrites dans les fichiers du projet ni dans les
+  journaux : elles vont dans le coffre du système, et sont masquées dans les
+  messages d'erreur.
+- La clé peut être modifiée ou supprimée (**Delete stored key**).
+
+## L'injecteur (application 3.0.5 déjà installée)
+
+```bat
+rem état de l'installation
+python injector\ct_injector.py --status
+
+rem appliquer ou réappliquer
+python injector\ct_injector.py --apply --port 8765
+
+rem tout remettre d'origine
+python injector\ct_injector.py --restore
 ```
-and install the requirements
-```bash
-uv add -r requirements.txt --compile-bytecode
+
+Le relais local (`injector/translate_proxy.py`) répond à la traduction, au
+catalogue et au solde de l'application. Il n'écoute que sur `127.0.0.1`.
+
+Limite connue : l'application 3.0.5 peut encore bloquer un lot avant d'appeler
+le relais si son solde interne est vide. La traduction d'une page isolée
+fonctionne.
+
+## Tests
+
+```bat
+rem tests du relais, de l'injecteur et de la couche fournisseurs
+.venv\Scripts\python.exe -m pytest tests -q
+
+rem tests du panneau AI dans un vrai navigateur (Chrome requis)
+python tests\test_panel_browser.py
 ```
 
-To Update, run this in the comic-translate folder
-```bash
-git pull
-uv init --python 3.12 (Note: only run this line if you did not use uv for the first time installation)
-uv add -r requirements.txt --compile-bytecode
-```
+Aucun test n'utilise de vraie clé API : les appels fournisseurs sont simulés.
 
-If you have an NVIDIA GPU, then it is recommended to run
-```bash
-uv pip install onnxruntime-gpu
-```
+## Comment tester votre configuration
 
-## Usage
-In the comic-translate directory, run
-```bash
-uv run comic.py
-```
-This will launch the GUI
+1. **Test connection** dans les réglages : doit afficher un ✓.
+2. Importez un comic et cliquez sur **Traduire** avec **AI Provider**.
+3. Si ça échoue, le message indique la cause : clé invalide, modèle
+   introuvable, URL incorrecte, erreur de connexion, ou incompatibilité de
+   protocole.
 
-### Tips
-* CBR/RAR extraction requires a supported helper such as UnRAR, Unar, or 7-Zip. On Windows, install WinRAR or 7-Zip and add its folder (for example, `C:\Program Files\WinRAR`) to `PATH`. On macOS, the desktop app automatically checks standard Homebrew and MacPorts locations when launched from Finder. If no supported extraction tool is available, you may get the error:
-```bash
-raise RarCannotExec("Cannot find working tool")
-```
-In that case, Instructions for [Windows](https://www.windowsdigitals.com/add-folder-to-path-environment-variable-in-windows-11-10/), [Linux](https://linuxize.com/post/how-to-add-directory-to-path-in-linux/), [Mac](https://techpp.com/2021/09/08/set-path-variable-in-macos-guide/)
+## Dépannage
 
-* Make sure the selected Font supports characters of the target language
-* v2.0 introduces a Manual Mode. When you run into issues with Automatic Mode (No text detected, Incorrect OCR, Insufficient Cleaning etc), you are now able to make corrections. Simply Undo the Image and toggle Manual Mode.
-* In Automatic Mode, Once an Image has been processed, it is loaded in the Viewer or stored to be loaded on switch so you can keep reading in the app as the other Images are being translated.
-* Ctrl + Mouse Wheel to Zoom otherwise Vertical Scrolling
-* The Usual Trackpad Gestures work for viewing the Image
-* Right, Left Keys to Navigate Between Images
+| Problème | Solution |
+|---|---|
+| « The AI Provider is not configured yet » | renseignez le modèle et l'URL, puis Save |
+| `✗ Invalid API key.` | vérifiez la clé (et qu'elle autorise ce modèle) |
+| `✗ Model not found` | l'identifiant du modèle ne correspond pas au fournisseur |
+| `✗ Incorrect URL.` | URL invalide, ou adresse locale sans « Allow local endpoints » |
+| La traduction ne passe pas par votre modèle | vérifiez que **AI Provider** est bien choisi dans Tools |
+| L'app demande une connexion | vous avez choisi un modèle du compte : passez sur AI Provider |
 
-## How it works
-### Speech Bubble Detection and Text Segmentation
-[bubble-and-text-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector). RT-DETR-v2 model trained on 11k images of comics (Manga, Webtoons, Western).
-Algorithmic segmentation based on the boxes provided from the detection model.
+## Licence et attribution
 
-<img src="https://i.imgur.com/TlzVH3j.jpg" width="49%"> <img src="https://i.imgur.com/h18XrYT.jpg" width="49%"> 
-
-### OCR
-By Default:
-* [manga-ocr](https://github.com/kha-white/manga-ocr) for Japanese
-* [Pororo](https://github.com/yunwoong7/korean_ocr_using_pororo) for Korean 
-* [PPOCRv5](https://www.paddleocr.ai/main/en/version3.x/algorithm/PP-OCRv5/PP-OCRv5.html) for Everything Else
-
-Optional:
-
-These can be used for any of the supported languages.
-
-* Gemini 2.0 Flash
-* Microsoft Azure Vision
-
-### Inpainting
-To remove the segmented text
-* A [Manga/Anime finetuned](https://huggingface.co/dreMaz/AnimeMangaInpainting) [lama](https://github.com/advimman/lama) checkpoint. Implementation courtsey of [lama-cleaner](https://github.com/Sanster/lama-cleaner)
-* [AOT-GAN](https://arxiv.org/abs/2104.01431) based model by [zyddnys](https://github.com/zyddnys)
-
-<img src="https://i.imgur.com/cVVGVXp.jpg" width="49%"> <img src="https://i.imgur.com/bLkPyqG.jpg" width="49%">
-
-### Translation
-Currently, this supports using GPT-4.1, Claude-4.5, 
-Gemini-2.5.
-
-All LLMs are fed the entire page text to aid translations. 
-There is also the Option to provide the Image itself for further context. 
-
-### Text Rendering
-Wrapped text in bounding boxes obtained from bubbles and text.
-
-## Acknowledgements
-
-* [https://github.com/Sanster/lama-cleaner](https://github.com/Sanster/lama-cleaner)
-* [https://huggingface.co/dreMaz](https://huggingface.co/dreMaz)
-* [https://github.com/yunwoong7/korean_ocr_using_pororo](https://github.com/yunwoong7/korean_ocr_using_pororo)
-* [https://github.com/kha-white/manga-ocr](https://github.com/kha-white/manga-ocr)
-* [https://github.com/JaidedAI/EasyOCR](https://github.com/JaidedAI/EasyOCR)
-* [https://github.com/PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)
-* [https://github.com/RapidAI/RapidOCR](https://github.com/RapidAI/RapidOCR)
-* [https://github.com/phenom-films/dayu_widgets](https://github.com/phenom-films/dayu_widgets)
+Projet distribué sous licence **Apache-2.0** : voir [`LICENSE`](LICENSE).
+Il s'appuie sur Comic Translate, créé par ogkalu2
+(https://github.com/ogkalu2/comic-translate), sous la même licence. Les
+mentions de copyright et d'attribution Apache-2.0 du projet d'origine sont
+conservées.
