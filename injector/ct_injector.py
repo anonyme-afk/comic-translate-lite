@@ -41,6 +41,12 @@ PANEL_NAME = "ct-provider-panel.js"
 PANEL_PLACEHOLDER = "__CT_PROXY_BASE__"
 PANEL_TAG = '<script src="/desktop/assets/ct-provider-panel.js"></script>'
 PANEL_ANCHOR = "</body>"
+RESET_SOURCE = Path(__file__).resolve().parent / "catalog_reset.js"
+RESET_NAME = "ct-catalog-reset.js"
+RESET_TAG = '<script src="/desktop/assets/ct-catalog-reset.js"></script>'
+# The reset must run before the application bundle, so it is inserted just
+# before the first module script of index.html.
+RESET_ANCHOR_RE = re.compile(r"(<script\s+type=\"module\")", re.I)
 
 
 def default_install_dir() -> Path:
@@ -184,6 +190,7 @@ def apply_patch(install_dir: Path, port: int) -> PatchResult:
         _write(path, text.replace(ORIGINAL_API_BASE, target))
         result.changed.append(path)
 
+    _install_reset(install_dir, bdir, manifest, result)
     _install_panel(install_dir, target, bdir, manifest, result)
     _save_manifest(bdir, manifest)
     return result
@@ -235,6 +242,51 @@ def _install_panel(install_dir: Path, target: str, bdir: Path, manifest: dict, r
     result.changed.append(index)
 
 
+def _install_reset(install_dir: Path, bdir: Path, manifest: dict, result: PatchResult) -> None:
+    """Install the catalog-cache reset and load it before the app bundle.
+
+    The application caches the translator catalog and shows it before
+    refreshing, so the custom model never appeared on the first screen.
+    """
+    if not RESET_SOURCE.is_file():
+        result.skipped.append(f"Catalog reset source missing: {RESET_SOURCE}")
+        return
+
+    desktop = desktop_dir(install_dir)
+    assets = desktop / "assets"
+    target = assets / RESET_NAME
+    index = desktop / "index.html"
+
+    if index.is_file() and "index.html" not in manifest["files"]:
+        backup = bdir / "index.html"
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(index, backup)
+        manifest["files"]["index.html"] = {"kind": "panel-tag"}
+
+    content = RESET_SOURCE.read_text(encoding="utf-8")
+    installed = target.read_text(encoding="utf-8", errors="surrogateescape") if target.is_file() else None
+    if installed != content:
+        assets.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        result.changed.append(target)
+    else:
+        result.already.append(target)
+
+    if not index.is_file():
+        result.skipped.append("index.html not found; the catalog reset is not linked.")
+        return
+    html = index.read_text(encoding="utf-8", errors="surrogateescape")
+    if RESET_NAME in html:
+        return
+    match = RESET_ANCHOR_RE.search(html)
+    if not match:
+        result.skipped.append("index.html has no module script; the catalog reset is not linked.")
+        return
+    html = html[: match.start()] + RESET_TAG + "\n  " + html[match.start() :]
+    index.write_text(html, encoding="utf-8", errors="surrogateescape")
+    result.changed.append(index)
+
+
 def restore(install_dir: Path) -> PatchResult:
     """Put the original UI files back."""
     result = PatchResult()
@@ -253,10 +305,12 @@ def restore(install_dir: Path) -> PatchResult:
         result.changed.append(target)
 
     # The panel script is not part of the backup (it did not exist before).
-    panel = desktop_dir(install_dir) / "assets" / PANEL_NAME
-    if panel.is_file():
-        panel.unlink()
-        result.changed.append(panel)
+    assets = desktop_dir(install_dir) / "assets"
+    for name in (PANEL_NAME, RESET_NAME):
+        extra = assets / name
+        if extra.is_file():
+            extra.unlink()
+            result.changed.append(extra)
 
     shutil.rmtree(bdir, ignore_errors=True)
     return result
