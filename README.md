@@ -312,8 +312,15 @@ idempotence, sauvegarde, restauration sans perte) et le relais (routes HTTP).
 - L'application 3.0.5 exige encore une connexion au compte Comic Translate :
   elle refuse les appels sans jeton. La traduction, elle, part bien vers votre
   fournisseur.
-- Le format exact de la réponse du relais a été validé par tests unitaires et
-  HTTP, mais pas encore sur toutes les pages d'un vrai comic.
+- Le catalogue de traducteurs affiché par l'application est remplacé par le
+  relais : votre modèle apparaît comme unique choix (libellé « (local) »).
+  C'est volontaire : l'app valide chaque choix contre ce catalogue.
+- La traduction passe par le relais ; l'OCR reste celui de l'application
+  (gardez « Default » comme moteur de reconnaissance de texte). Demander un
+  moteur OCR distant à travers le relais renvoie une erreur explicite (501).
+- Les erreurs temporaires du fournisseur (502/503 de certains agrégateurs)
+  sont retentées automatiquement ; si le problème persiste, l'app affiche
+  « The AI provider had a temporary problem. Try again… » au lieu du JSON brut.
 - Une future mise à jour peut modifier la structure des fichiers de
   l'interface : `--status` le signalera et la reconnaissance sera à refaire.
 - Le panneau AI a été vérifié par tests et lancement de l'application, mais

@@ -46,8 +46,12 @@ if str(PROJECT_ROOT) not in sys.path:
 
 UPSTREAM_BASE = "https://api.comic-translate.com"
 TRANSLATE_PATH = "/api/v1/translate"
+OCR_PATH = "/api/v1/ocr"
+CATALOG_PATH = "/api/v1/client-catalog"
 CONFIG_PATH = "/ct-proxy/config"
 TEST_PATH = "/ct-proxy/test"
+
+import local_catalog  # noqa: E402  (sibling module)
 HOP_BY_HOP = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
     "te", "trailers", "transfer-encoding", "upgrade", "content-length", "host",
@@ -63,6 +67,10 @@ def _load_provider_config():
 
     store = ProviderSettingsStore()
     config = store.build_client_config()
+    # Aggregators occasionally fail for a second or two; a couple of extra
+    # attempts hides most transient gateway errors from the user.
+    if config.max_retries < 4:
+        config.max_retries = 4
     return config, ProviderClient
 
 
@@ -133,18 +141,32 @@ def translate_payload(payload: dict, client=None) -> dict:
     mapping = parse_answer(answer, payload)
 
     texts = payload.get("texts") or []
+    # The application validates this response strictly:
+    # translations = [{id: <int in range>, translation: <str>}, ...] and every
+    # non-empty input text must have a non-empty translation.
     translations = []
     for i, item in enumerate(texts):
         key = str(item.get("id", i))
-        translations.append({"id": item.get("id", i), "text": mapping.get(key, "")})
+        translated = (mapping.get(key) or "").strip()
+        if not translated:
+            # Fall back to the source text rather than an empty translation,
+            # which the client would reject as an incomplete response.
+            translated = (item.get("text") or "").strip()
+        translations.append({
+            "id": int(item.get("id", i)),
+            "translation": translated,
+        })
 
-    # Mirror several key names so any UI version finds its data.
+    # Mirror the strict shape above plus tolerant aliases for older fields.
+    aliased = [{"id": t["id"], "text": t["translation"]} for t in translations]
     return {
         "translations": translations,
-        "translated_texts": [t["text"] for t in translations],
-        "texts": translations,
-        "ocr_results": translations,
+        "translated_texts": [t["translation"] for t in translations],
+        "texts": aliased,
+        "ocr_results": aliased,
+        "credits_remaining": None,
         "translator": payload.get("translator", ""),
+        "source_language": payload.get("source_language", ""),
         "source_language": payload.get("source_language", ""),
         "target_language": payload.get("target_language", ""),
     }
@@ -164,9 +186,11 @@ class ProxyHandler(BaseHTTPRequestHandler):
         return self.rfile.read(length) if length else b""
 
     def _send_json(self, status: int, data: dict) -> None:
-        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(status, json.dumps(data, ensure_ascii=False).encode("utf-8"))
+
+    def _send_bytes(self, status: int, body: bytes, content_type: str = "application/json; charset=utf-8") -> None:
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
@@ -188,6 +212,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
         if path in ("/health", "/ct-proxy/health"):
             self._send_json(200, {"status": "ok", "upstream": UPSTREAM_BASE})
             return
+        if path == CATALOG_PATH:
+            status, data = local_catalog.handle_catalog_request()
+            self._send_bytes(status, data)
+            return
         if path == CONFIG_PATH:
             self._send_json(200, read_config())
             return
@@ -198,6 +226,9 @@ class ProxyHandler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0].rstrip("/")
         if path == TRANSLATE_PATH:
             self._handle_translate(body)
+            return
+        if path == OCR_PATH:
+            self._handle_ocr(body)
             return
         if path == CONFIG_PATH:
             self._handle_config(body)
@@ -216,6 +247,25 @@ class ProxyHandler(BaseHTTPRequestHandler):
     def do_PATCH(self) -> None:  # noqa: N802
         self._forward(self._read_body())
 
+    def _handle_ocr(self, body: bytes) -> None:
+        """Answer /api/v1/ocr locally for the 'Default' engine.
+
+        With the Default engine the application has already detected the
+        blocks: it sends their coordinates and expects one recognised string
+        per block. A real local OCR engine would be needed here; until one
+        is bundled, the relay returns an explicit, readable error so the
+        user knows to keep the original service for OCR (the relay forwards
+        the request upstream when this endpoint is not handled locally).
+        """
+        self._send_error_json(
+            501,
+            "Local OCR is not supported yet.",
+            "In the app settings, keep 'Default' as the Text Recognition "
+            "engine: the relay only replaces the translation step. "
+            "If you use Gemini-2.5-Flash-Lite or Microsoft OCR, disable the "
+            "relay panel so OCR goes through the original service.",
+        )
+
     def _handle_translate(self, body: bytes) -> None:
         try:
             payload = json.loads(body.decode("utf-8") or "{}")
@@ -226,11 +276,22 @@ class ProxyHandler(BaseHTTPRequestHandler):
         try:
             result = translate_payload(payload)
         except Exception as exc:  # report a readable provider error
-            from modules.translation.providers import ProviderError
+            from modules.translation.providers import ErrorKind, ProviderError
 
             logger.exception("Translation failed")
             if isinstance(exc, ProviderError):
-                self._send_error_json(502, exc.message, str(exc.details or ""))
+                detail = str(exc.details or "")
+                if exc.kind in (ErrorKind.PROVIDER, ErrorKind.CONNECTION, ErrorKind.RATE_LIMIT):
+                    # Gateway/network hiccups at the provider: keep the
+                    # technical detail for the log, not for the UI.
+                    self._send_error_json(
+                        502 if exc.kind is ErrorKind.PROVIDER else 503,
+                        "The AI provider had a temporary problem. "
+                        "Try again; if it keeps failing, check the provider's status page.",
+                        detail,
+                    )
+                else:
+                    self._send_error_json(502, exc.message, detail)
             else:
                 self._send_error_json(500, "Translation failed.", str(exc))
             return

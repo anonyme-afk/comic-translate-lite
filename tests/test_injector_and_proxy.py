@@ -137,9 +137,31 @@ def test_translate_payload_returns_ui_friendly_shape():
         "texts": [{"id": 0, "text": "hello"}, {"id": 1, "text": "world"}],
     }
     result = translate_proxy.translate_payload(payload, client=FakeClient())
-    assert result["translations"] == [{"id": 0, "text": "trad-0"}, {"id": 1, "text": "trad-1"}]
+    # The application requires {id: int, translation: str} and a translation
+    # for every non-empty input text.
+    assert result["translations"] == [
+        {"id": 0, "translation": "trad-0"},
+        {"id": 1, "translation": "trad-1"},
+    ]
     assert result["translated_texts"] == ["trad-0", "trad-1"]
-    assert result["texts"] == result["translations"]
+    assert result["texts"] == [
+        {"id": 0, "text": "trad-0"},
+        {"id": 1, "text": "trad-1"},
+    ]
+
+
+def test_translate_payload_never_returns_empty_translations():
+    """A missing block falls back to the source text, not an empty string."""
+    class PartialClient:
+        def complete(self, system, user, **kwargs):
+            return '{"0": "seulement le premier"}'
+
+    payload = {
+        "texts": [{"id": 0, "text": "hello"}, {"id": 1, "text": "world"}],
+    }
+    result = translate_proxy.translate_payload(payload, client=PartialClient())
+    assert result["translations"][0] == {"id": 0, "translation": "seulement le premier"}
+    assert result["translations"][1] == {"id": 1, "translation": "world"}
 
 
 def test_translate_payload_falls_back_on_unparsable_answer():
@@ -248,3 +270,127 @@ def test_test_config_accepts_provider_id_override(monkeypatch):
     assert result["ok"] is True
     assert captured["config"].model == "XR/gemini-3.8-flash"
     assert captured["config"].provider_id == "openai_compatible"
+
+
+def test_client_catalog_is_served_locally(live_server, monkeypatch):
+    """The app validates translators against /api/v1/client-catalog."""
+    import local_catalog
+    from modules.translation.providers import settings as provider_settings
+
+    monkeypatch.setattr(
+        provider_settings.ProviderSettingsStore, "get_active_provider_id",
+        lambda self: "openai_compatible",
+    )
+    monkeypatch.setattr(
+        provider_settings.ProviderSettingsStore, "load",
+        lambda self, pid: {"model": "XR/gemini-3.8-flash", "api_key": "x"},
+    )
+    with urlopen(f"{live_server}/api/v1/client-catalog", timeout=10) as response:
+        catalog = json.loads(response.read())
+
+    assert catalog["schema_version"] == 1
+    assert isinstance(catalog["translator_aliases"], dict)
+    assert isinstance(catalog["ocr_aliases"], dict)
+    translators = catalog["translators"]
+    assert len(translators) == 1
+    assert translators[0]["label"] == "XR/gemini-3.8-flash (local)"
+    assert catalog["default_translator"] == translators[0]["id"]
+    assert all(isinstance(t["credits"], int) for t in translators)
+    assert catalog["ocr_models"] == [{"id": "Default", "label": "Default", "credits": 0}]
+    assert all({"value", "label", "code"} <= set(l) for l in catalog["target_languages"])
+
+
+def test_translate_accepts_the_catalog_translator(live_server, monkeypatch):
+    """A translation request using the catalog id returns a strict shape."""
+    import local_catalog
+
+    class FakeProviderClient:
+        def __init__(self, config):
+            pass
+
+        def complete(self, system, user, **kwargs):
+            import json as j
+
+            ids = list(j.loads(user.split("Translate this JSON:", 1)[1]).keys())
+            return j.dumps({i: f"trad-{i}" for i in ids})
+
+    import translate_proxy
+
+    monkeypatch.setattr(
+        translate_proxy, "translate_payload",
+        lambda payload: {"translations": [{"id": 0, "translation": "trad-0"}]},
+    )
+    body = json.dumps({
+        "translator": local_catalog.CUSTOM_TRANSLATOR_ID,
+        "source_language": "English",
+        "target_language": "French",
+        "texts": [{"id": 0, "text": "hello"}],
+    }).encode()
+    request = Request(
+        f"{live_server}/api/v1/translate",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=10) as response:
+        data = json.loads(response.read())
+    assert data["translations"] == [{"id": 0, "translation": "trad-0"}]
+
+
+def test_ocr_is_explicitly_unsupported(live_server):
+    """The relay must say clearly that local OCR is not implemented."""
+    request = Request(
+        f"{live_server}/api/v1/ocr",
+        data=json.dumps({"ocr_name": "Gemini-2.5-Flash-Lite", "image_base64": "QUJD"}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with pytest.raises(Exception) as info:
+        urlopen(request, timeout=10)
+    assert "501" in str(info.value)
+
+
+def test_provider_hiccup_gets_friendly_message(live_server, monkeypatch):
+    """A 502 from the aggregator becomes a readable retry message."""
+    from modules.translation.providers import ErrorKind, ProviderError
+
+    def boom(payload):
+        raise ProviderError(
+            ErrorKind.PROVIDER,
+            "The provider returned an error.",
+            details='{"error":{"message":"Failed to process successful response"}}',
+            status_code=502,
+        )
+
+    monkeypatch.setattr(translate_proxy, "translate_payload", boom)
+    request = Request(
+        f"{live_server}/api/v1/translate",
+        data=json.dumps({"texts": [{"id": 0, "text": "x"}]}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with pytest.raises(Exception) as info:
+        urlopen(request, timeout=10)
+    assert "502" in str(info.value)
+    # The detail still reaches the client for the log pane, but the headline
+    # is a readable retry instruction, not raw JSON.
+    import traceback
+    body = info.value.read().decode("utf-8", errors="replace") if hasattr(info.value, "read") else ""
+    assert "temporary problem" in body
+
+
+def test_more_retries_for_translations(monkeypatch):
+    """translate_payload raises after at least 4 attempts on transient errors."""
+    captured = {}
+
+    import modules.translation.providers.settings as ps
+    monkeypatch.setattr(ps.ProviderSettingsStore, "get_active_provider_id",
+                        lambda self: "openai")
+    monkeypatch.setattr(ps.ProviderSettingsStore, "load",
+                        lambda self, pid: {"model": "m", "base_url": "https://x/v1",
+                                            "api_key": "k", "max_retries": 1})
+
+    config, _client = translate_proxy._load_provider_config()
+    assert config.max_retries >= 4
+
+

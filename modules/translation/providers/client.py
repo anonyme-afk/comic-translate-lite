@@ -86,6 +86,10 @@ def _retry_delay(attempt: int, response: "requests.Response | None" = None) -> f
             except ValueError:
                 pass
     base = min(2 ** (attempt - 1), 30)
+    # Gateway errors (502/503/504) are often momentary upstream hiccups at
+    # aggregators; give them a bit more time before the next attempt.
+    if response is not None and response.status_code in (502, 503, 504):
+        base = max(base, 3)
     return base + random.uniform(0, base * 0.25)
 
 
