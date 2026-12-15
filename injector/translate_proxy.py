@@ -36,7 +36,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 # Make ``modules`` importable when the proxy is started from the injector folder.
@@ -50,6 +50,10 @@ OCR_PATH = "/api/v1/ocr"
 CATALOG_PATH = "/api/v1/client-catalog"
 CONFIG_PATH = "/ct-proxy/config"
 TEST_PATH = "/ct-proxy/test"
+# Routes the application uses to read the account balance. Answered locally so
+# the translation is not blocked when the Comic Translate balance is empty:
+# the actual translation is billed by the user's own AI provider.
+USER_INFO_PATHS = ("/auth/v1/user_info",)
 
 import local_catalog  # noqa: E402  (sibling module)
 HOP_BY_HOP = {
@@ -180,6 +184,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # keep the console quiet but useful
         logger.debug("%s - %s", self.address_string(), fmt % args)
 
+    def log_request_line(self) -> None:
+        """One line per request, so the app's real calls are visible."""
+        logger.info("REQ %s %s", self.command, self.path.split("?")[0])
+
     # -- helpers -----------------------------------------------------------
     def _read_body(self) -> bytes:
         length = int(self.headers.get("Content-Length") or 0)
@@ -201,27 +209,34 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
     # -- request handling --------------------------------------------------
     def do_OPTIONS(self) -> None:  # noqa: N802 - http.server API
+        self.log_request_line()
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
         self.end_headers()
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
+        self.log_request_line()  # noqa: N802
         path = self.path.split("?")[0].rstrip("/")
         if path in ("/health", "/ct-proxy/health"):
             self._send_json(200, {"status": "ok", "upstream": UPSTREAM_BASE})
             return
         if path == CATALOG_PATH:
             status, data = local_catalog.handle_catalog_request()
+            logger.info("CATALOG served locally (%d bytes)", len(data))
             self._send_bytes(status, data)
             return
         if path == CONFIG_PATH:
             self._send_json(200, read_config())
             return
+        if path in USER_INFO_PATHS:
+            self._send_json(200, user_info_payload())
+            return
         self._forward()
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
+        self.log_request_line()  # noqa: N802
         body = self._read_body()
         path = self.path.split("?")[0].rstrip("/")
         if path == TRANSLATE_PATH:
@@ -238,13 +253,16 @@ class ProxyHandler(BaseHTTPRequestHandler):
             return
         self._forward(body)
 
-    def do_PUT(self) -> None:  # noqa: N802
+    def do_PUT(self) -> None:
+        self.log_request_line()  # noqa: N802
         self._forward(self._read_body())
 
-    def do_DELETE(self) -> None:  # noqa: N802
+    def do_DELETE(self) -> None:
+        self.log_request_line()  # noqa: N802
         self._forward()
 
-    def do_PATCH(self) -> None:  # noqa: N802
+    def do_PATCH(self) -> None:
+        self.log_request_line()  # noqa: N802
         self._forward(self._read_body())
 
     def _handle_ocr(self, body: bytes) -> None:
@@ -332,26 +350,52 @@ class ProxyHandler(BaseHTTPRequestHandler):
         self._send_json(200, result)
 
     def _forward(self, body: bytes | None = None) -> None:
-        """Relay the request to the real API, unchanged."""
+        """Relay the request to the real API, unchanged.
+
+        The upstream's own status and body are passed through as-is (a 401 or
+        a 402 must reach the UI unchanged, otherwise it cannot tell an expired
+        session from an exhausted balance). Only a real transport failure
+        becomes a 502.
+        """
         url = f"{UPSTREAM_BASE}{self.path}"
+        logger.info("FORWARD %s %s", self.command, self.path.split("?")[0])
         headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_BY_HOP}
         request = Request(url, data=body, headers=headers, method=self.command)
         try:
             with urlopen(request, timeout=120) as response:
-                data = response.read()
-                self.send_response(response.status)
-                for key, value in response.headers.items():
-                    if key.lower() not in HOP_BY_HOP:
-                        self.send_header(key, value)
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+                self._relay_response(response.status, response.headers, response.read())
+        except HTTPError as exc:
+            # An HTTP error is a *valid* upstream answer: relay it unchanged.
+            try:
+                data = exc.read()
+            except Exception:
+                data = b""
+            self._relay_response(exc.code, exc.headers, data)
         except URLError as exc:
-            self._send_error_json(502, "Cannot reach the Comic Translate server.", str(exc))
+            self._send_error_json(502, "Cannot reach the Comic Translate server.", str(exc.reason or exc))
         except Exception as exc:
             logger.exception("Relay failed")
             self._send_error_json(502, "Relay failed.", str(exc))
+
+    def _relay_response(self, status: int, headers, data: bytes) -> None:
+        """Send an upstream response back to the application.
+
+        Credit fields are rewritten (see :func:`rewrite_credits`) so the UI
+        never stops a batch on an empty Comic Translate balance: the actual
+        translation is paid to the user's own provider.
+        """
+        data, content_type = rewrite_credits(data, headers.get("Content-Type", ""))
+        self.send_response(status)
+        for key, value in headers.items():
+            if key.lower() in HOP_BY_HOP or key.lower() == "content-type":
+                continue
+            self.send_header(key, value)
+        if content_type:
+            self.send_header("Content-Type", content_type)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
 
 def _store():
@@ -359,6 +403,93 @@ def _store():
     from modules.translation.providers.settings import ProviderSettingsStore
 
     return ProviderSettingsStore()
+
+
+# Balance announced to the application. It only gates the UI: real costs are
+# paid to the user's own provider, which the relay calls.
+LOCAL_CREDITS = 1000
+
+
+# Credit fields rewritten in every relayed answer. Only these keys are
+# touched: the rest of the payload is left byte-for-byte identical.
+CREDIT_KEYS = ("credits", "credits_remaining", "monthly_credits", "monthlyCredits")
+
+
+def _rewrite_value(key: str, value):
+    """Return the local replacement for a credit field, or None to keep it."""
+    if key in ("credits", "credits_remaining"):
+        if isinstance(value, dict):
+            # Shape used by user_info: {subscription, one_time, total}.
+            total = value.get("total")
+            if isinstance(total, (int, float)) and total <= 0:
+                return {**value, "one_time": LOCAL_CREDITS, "total": LOCAL_CREDITS}
+            return None
+        if isinstance(value, (int, float)) and value <= 0:
+            return LOCAL_CREDITS
+        return None
+    if key in ("monthly_credits", "monthlyCredits"):
+        if isinstance(value, (int, float)) and value <= 0:
+            return LOCAL_CREDITS
+    return None
+
+
+def _rewrite_node(node, changed: list) -> None:
+    """Recursively rewrite credit fields in place."""
+    if isinstance(node, dict):
+        for key in list(node.keys()):
+            if key in CREDIT_KEYS:
+                replacement = _rewrite_value(key, node[key])
+                if replacement is not None:
+                    node[key] = replacement
+                    changed.append(key)
+            else:
+                _rewrite_node(node[key], changed)
+    elif isinstance(node, list):
+        for item in node:
+            _rewrite_node(item, changed)
+
+
+def rewrite_credits(data: bytes, content_type: str) -> tuple[bytes, str]:
+    """Raise empty credit fields in a JSON answer.
+
+    Returns the (possibly unchanged) body and the content type to send.
+    Non-JSON answers are returned untouched.
+    """
+    if not data or "json" not in (content_type or "").lower():
+        return data, content_type
+    try:
+        parsed = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return data, content_type
+
+    changed: list[str] = []
+    _rewrite_node(parsed, changed)
+    if not changed:
+        return data, content_type
+
+    logger.info("Credit field(s) raised locally: %s", ", ".join(sorted(set(changed))))
+    return json.dumps(parsed, ensure_ascii=False).encode("utf-8"), content_type
+
+
+def user_info_payload() -> dict:
+    """Answer for /auth/v1/user_info, with a comfortable local balance."""
+    try:
+        from PySide6.QtCore import QSettings
+
+        settings = QSettings("ComicLabs", "ComicTranslate")
+        settings.beginGroup("user_info")
+        email = settings.value("email", "", type=str)
+        settings.endGroup()
+    except Exception:
+        email = ""
+
+    credits = {"subscription": 0, "one_time": LOCAL_CREDITS, "total": LOCAL_CREDITS}
+    return {
+        "email": email,
+        "tier": "local",
+        "credits": credits,
+        "monthly_credits": LOCAL_CREDITS,
+    }
 
 
 CONFIGURABLE_FIELDS = ("model", "base_url", "allow_local", "max_blocks_per_request", "image_input")

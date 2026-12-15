@@ -396,3 +396,71 @@ def test_more_retries_for_translations(monkeypatch):
     assert config.max_retries >= 4
 
 
+
+
+def test_user_info_is_answered_locally(live_server):
+    """The balance route never blocks translation: the relay answers it."""
+    with urlopen(f"{live_server}/auth/v1/user_info", timeout=10) as response:
+        data = json.loads(response.read())
+    assert data["credits"]["total"] >= 1
+    assert data["monthly_credits"] >= 1
+    assert isinstance(data["tier"], str)
+
+
+def test_upstream_http_errors_are_relayed_unchanged(live_server, monkeypatch):
+    """A 401/402 from the server must reach the UI as-is, not as a 502."""
+    from urllib.error import HTTPError
+
+    def fake_relay(self, body=None):
+        self._relay_response(402, {"Content-Type": "application/json"},
+                             b'{"detail": {"code": "INSUFFICIENT_CREDITS"}}')
+
+    monkeypatch.setattr(translate_proxy.ProxyHandler, "_forward", fake_relay)
+    with pytest.raises(HTTPError) as info:
+        urlopen(f"{live_server}/api/v1/something", timeout=10)
+    assert info.value.code == 402
+    assert b"INSUFFICIENT_CREDITS" in info.value.read()
+
+
+def test_rewrite_credits_only_touches_empty_fields():
+    """Positive balances and unrelated fields are left untouched."""
+    from translate_proxy import rewrite_credits
+    import json as j
+
+    body = j.dumps({
+        "email": "a@b.c",
+        "credits": {"subscription": 0, "one_time": 0, "total": 0},
+        "monthly_credits": 0,
+        "translations": [{"id": 0, "translation": "bonjour"}],
+    }).encode()
+    out, _ = rewrite_credits(body, "application/json")
+    data = j.loads(out)
+    assert data["credits"]["total"] >= 1
+    assert data["monthly_credits"] >= 1
+    assert data["email"] == "a@b.c"
+    assert data["translations"] == [{"id": 0, "translation": "bonjour"}]
+
+    positive = j.dumps({"credits": {"subscription": 2, "one_time": 3, "total": 5}}).encode()
+    assert rewrite_credits(positive, "application/json")[0] == positive
+
+
+def test_rewrite_credits_ignores_non_json():
+    from translate_proxy import rewrite_credits
+
+    for body, ctype in ((b"<html></html>", "text/html"), (b"{broken", "application/json")):
+        assert rewrite_credits(body, ctype)[0] == body
+
+
+def test_relayed_response_rewrites_credits(live_server, monkeypatch):
+    """A server answer with an empty balance reaches the app with credits."""
+    def fake_relay(self, body=None):
+        self._relay_response(
+            200, {"Content-Type": "application/json"},
+            b'{"credits": {"total": 0}, "user": "x"}',
+        )
+
+    monkeypatch.setattr(translate_proxy.ProxyHandler, "_forward", fake_relay)
+    with urlopen(f"{live_server}/api/v1/something", timeout=10) as response:
+        data = json.loads(response.read())
+    assert data["credits"]["total"] >= 1
+    assert data["user"] == "x"

@@ -32,6 +32,12 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Allow "python injector/ct_injector.py": the provider settings live in the
+# project's modules/ package, one level above this file.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 ORIGINAL_API_BASE = "https://api.comic-translate.com"
 LOCAL_BASE_RE = re.compile(r"http://127\.0\.0\.1:\d+")
 BACKUP_DIR_NAME = ".ct-injector-backup"
@@ -47,6 +53,8 @@ RESET_TAG = '<script src="/desktop/assets/ct-catalog-reset.js"></script>'
 # The reset must run before the application bundle, so it is inserted just
 # before the first module script of index.html.
 RESET_ANCHOR_RE = re.compile(r"(<script\s+type=\"module\")", re.I)
+CONTRACT_NAME = "host-contract.json"
+CUSTOM_TRANSLATOR_ID = "AI-Provider"
 
 
 def default_install_dir() -> Path:
@@ -190,6 +198,7 @@ def apply_patch(install_dir: Path, port: int) -> PatchResult:
         _write(path, text.replace(ORIGINAL_API_BASE, target))
         result.changed.append(path)
 
+    _patch_host_contract(install_dir, bdir, manifest, result)
     _install_reset(install_dir, bdir, manifest, result)
     _install_panel(install_dir, target, bdir, manifest, result)
     _save_manifest(bdir, manifest)
@@ -240,6 +249,67 @@ def _install_panel(install_dir: Path, target: str, bdir: Path, manifest: dict, r
     index.write_text(html.replace(PANEL_ANCHOR, f"  {PANEL_TAG}\n  {PANEL_ANCHOR}", 1),
                      encoding="utf-8", errors="surrogateescape")
     result.changed.append(index)
+
+
+def _patch_host_contract(install_dir: Path, bdir: Path, manifest: dict, result: PatchResult) -> None:
+    """Make the custom model the only translator of the app's own catalog.
+
+    The desktop backend reads ``resources/host-contract.json`` at startup and
+    hands its ``clientCatalog`` to the UI, which is why editing the API URL
+    alone never changed the Translator list.
+    """
+    contract = install_dir / "resources" / CONTRACT_NAME
+    if not contract.is_file():
+        result.skipped.append(f"{CONTRACT_NAME} not found; the model list is unchanged.")
+        return
+
+    try:
+        data = json.loads(contract.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        result.skipped.append(f"{CONTRACT_NAME} is not valid JSON ({exc}); left untouched.")
+        return
+
+    catalog = data.get("clientCatalog")
+    if not isinstance(catalog, dict):
+        result.skipped.append(f"{CONTRACT_NAME} has no clientCatalog; left untouched.")
+        return
+
+    # The model name comes from the provider configuration.
+    model = ""
+    try:
+        from modules.translation.providers.settings import ProviderSettingsStore
+
+        store = ProviderSettingsStore()
+        model = store.load(store.get_active_provider_id()).get("model", "")
+    except Exception:  # pragma: no cover - Qt or keyring unavailable
+        model = ""
+
+    label = f"{model} (local)" if model else "AI Provider (local)"
+    catalog["default_translator"] = CUSTOM_TRANSLATOR_ID
+    catalog["translators"] = [
+        {"id": CUSTOM_TRANSLATOR_ID, "label": label, "credits": 0},
+    ]
+    # OCR keeps working through the app's own engines; the relay does not
+    # replace recognition.
+    if isinstance(catalog.get("ocr_models"), list) and catalog["ocr_models"]:
+        catalog["ocr_models"] = [item for item in catalog["ocr_models"] if item.get("id") == "Default"] or catalog["ocr_models"][:1]
+    catalog["translator_aliases"] = dict(catalog.get("translator_aliases") or {})
+    catalog["expires_at"] = "2000-01-01T00:00:00+00:00"
+
+    new_text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    current = contract.read_text(encoding="utf-8")
+    if current == new_text:
+        result.already.append(contract)
+        return
+
+    backup = bdir / "resources" / CONTRACT_NAME
+    if not backup.exists():
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(contract, backup)
+    manifest["files"][f"resources/{CONTRACT_NAME}"] = {"kind": "host-contract"}
+
+    contract.write_text(new_text, encoding="utf-8")
+    result.changed.append(contract)
 
 
 def _install_reset(install_dir: Path, bdir: Path, manifest: dict, result: PatchResult) -> None:
@@ -311,6 +381,12 @@ def restore(install_dir: Path) -> PatchResult:
         if extra.is_file():
             extra.unlink()
             result.changed.append(extra)
+
+    contract_backup = bdir / "resources" / CONTRACT_NAME
+    if contract_backup.is_file():
+        contract = install_dir / "resources" / CONTRACT_NAME
+        shutil.copy2(contract_backup, contract)
+        result.changed.append(contract)
 
     shutil.rmtree(bdir, ignore_errors=True)
     return result
