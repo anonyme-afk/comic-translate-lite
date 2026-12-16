@@ -41,7 +41,13 @@ class ApiProviderTranslation(LLMTranslation):
         self.provider_id = ""
 
     # -- setup -------------------------------------------------------------
-    def initialize(self, settings: Any, source_lang: str, target_lang: str, **kwargs) -> None:
+    def initialize(
+        self, settings: Any, source_lang: str, target_lang: str,
+        translator_key: str = "", **kwargs,
+    ) -> None:
+        # The factory passes the translator key as the 4th positional argument
+        # (same contract as the other LLM engines); it is not needed here
+        # because the provider is read from the AI Providers settings.
         from modules.translation.providers import ProviderClient
         from modules.translation.providers.settings import ProviderSettingsStore
 
